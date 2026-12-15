@@ -5,15 +5,16 @@
 [![Version](https://img.shields.io/badge/Version-1.7.0-orange.svg)](SKILL.md)
 [![Platform](https://img.shields.io/badge/Platform-Linux%20%7C%20WSL-lightgrey.svg)](README.md)
 [![No dependencies](https://img.shields.io/badge/Dependencies-stdlib%20only-brightgreen.svg)](hanchupa.py)
+[![Rules](https://img.shields.io/badge/Audit%20rules-36-blue.svg)](docs/RULES.md)
 
-Jedan alat, dva režima: **AUDIT** (default, read-only, ocjena 0–100 + fix-plan) i **SEC-TEST** (uz autorizaciju i opseg, default DRY-RUN). Bez vanjskih Python zavisnosti — samo standardna biblioteka.
+Jedan alat, dva režima: **AUDIT** (default, read-only, ocjena 0–100 + fix-plan) i **SEC-TEST** (uz autorizaciju i opseg, default DRY-RUN). Bez vanjskih Python zavisnosti — samo standardna biblioteka. Zasnovan na 12 unosa baze znanja (OWASP, MAESTRO, CoSAI, CERT-EU) i 5 starijih alata.
 
 ```bash
 python3 hanchupa.py audit --out audit/       # read-only audit, ocjena 0-100
+python3 hanchupa.py audit --out audit --deep # + sibling dubinski audit u audit/sibling/
 python3 hanchupa.py inventory                # šta postoji: harness, skillovi, alati, KB
 python3 hanchupa.py sbom --out audit          # CycloneDX 1.6 SBOM iz pronađenih manifesta
 python3 hanchupa.py apply --id CFG-02         # gated primjena safe-dozvola (samo chmod, uz potvrdu)
-python3 hanchupa.py audit --out audit --deep  # + sibling dubinski audit u audit/sibling/
 python3 hanchupa.py sec-test --target https://meta.example --allow examples/allow.yaml --deny examples/deny.yaml
 ```
 
@@ -21,81 +22,77 @@ python3 hanchupa.py sec-test --target https://meta.example --allow examples/allo
 
 ```mermaid
 flowchart LR
-    U[operator] --> H[hanchupa.py]
-    H --> A[AUDIT\nread-only provjere]
-    H --> I[INVENTORY\nharness + skillovi + alati]
-    H --> S[SEC-TEST\ngated: allow/deny + autorizacija]
-    A --> R[report + fix-plan]
-    S --> N[nuclei wrapper\nseverity info/low/medium]
+    U[operator] --> H[hanchupa.py\nstdlib only]
+    H --> A[AUDIT\ncollect → 36 pravila → score → report+fix-plan]
+    H --> D[AUDIT --deep\n+ sibling auditor → usporedba skorova]
+    H --> I[INVENTORY\nharness + skillovi + alati + KB]
+    H --> B[SBOM\nmanifesti → CycloneDX 1.6]
+    H --> P[APPLY\ngated chmod, potvrda, zapisnik]
+    H --> S[SEC-TEST\ngated: allow/deny + autorizacija → nuclei]
+    A --> R[audit-report.md\nfix-plan.md\n+ MAESTRO presjek]
+    S --> N[nuclei.jsonl dokazi]
     KB[(baza znanja\n12 unosa)] -. poziva se .-> A
-    S -. poziva se .-> KB
+    SIB[sibling auditor\n26 provjera] -. poziva se .-> D
 ```
 
-Audit nikad ne čita niti ispisuje vrijednosti tajni — samo imena. Izlazi idu u `audit/` (gitignored).
+**Audit pipeline** ima 4 koraka: (1) `collect()` skuplja činjenice read-only (stat dozvola, imena MCP servera/skillova/env-varijabli, Qdrant metapodaci preko HTTP-a, `/proc/net/tcp` listening portovi — vrijednosti tajni se nikad ne čitaju); (2) `run_rules*()` primjenjuje 36 pravila, svako vraća nalaz s dokazom (fajl:linija), OWASP mapiranjem, P-tierom, MAESTRO slojem i AIVSS faktorima; (3) `score()` oduzima po težini (CRITICAL −15, HIGH −8, MEDIUM −4, LOW −1, INFO 0; pod 0, kompatibilno sa sibling-auditorom); (4) `write_reports()` piše `audit-report.md` (nalazi + MAESTRO presjek), `fix-plan.md` (top-down checklista) i pamti ocjenu za trend (`84 → 92 (+8, n=3)`).
+
+**Sec-test gating** je state-machine s 4 kapije: meta mora biti u `allow.yaml` (deklaracija, armi sesiju) → ne smije biti u `deny.yaml` (prisila, statički pregled, deny pobjeđuje allow) → `--i-am-authorized` (pisana autorizacija) → tek onda nuclei s težinama `info,low,medium` (`high,critical` tek uz `HANCHUPA_FULL=1`), timeout capom i JSON dokazima. Bez ijedne kapije: DRY-RUN ispis. Pošteno ograničenje, dokumentirano u kodu i primjerima: statički pregled ne vidi runtime-konstrukcije (`$(…)`, base64, redirecte) — zato samo eksplicitno odobrene mete.
+
+**Apply** popravlja isključivo dozvole (chmod) za 7 poznatih ID-ova, uz interaktivnu potvrdu (ili `--yes`), uz zapisnik stare→nove dozvole; sve ostalo odbija. **SBOM** mapira pronađene manifeste u CycloneDX komponente s purl-ovima. **CI gate** (`--fail-under N`, exit 1) je obrazac AgentGuardian CI-gatea.
 
 ## Šta provjerava (36 pravila)
 
+Puni katalog s mehanikom svakog pravila: **[docs/RULES.md](docs/RULES.md)**. Ukratko po grupama:
+
 | Grupa | Pravila | Max težina |
 |---|---|---|
-| Harness/identitet | HOST-01, SSH-01/02, IDENT-01/02/03 (secrets-dir imena, auth.json) | CRITICAL |
-| Config/MCP | CFG-01/02, MCP-01/02 (7 servera, parsabilnost, dozvole) | HIGH |
-| Skillovi | SKILL-01/02, LLM08-01 (literal-tajne, placeholder-filter), SUPPLY-01/02 (curl-pipe, unpinirane zavisnosti), EXT-01 (eksterni domeni), AIF-01 (identity-fajlovi) | HIGH |
-| Tajne | SECRET-01/02 (env-imena, .env) | MEDIUM |
-| Memorija | MEM-01/02 (Qdrant kolekcije — samo imena) | INFO |
-| Skeneri/KB/trag | SCAN-01/02/03, SCAN-04 (svježina templejta), KB-01/02, ARTEX-01/02 (audit-trag) | LOW |
-| Mreža (CERT-EU) | NET-01 (slušajući portovi/wildcard), NET-02 (osjetljivi servisi na wildcardu) | MEDIUM |
-| Memorija dubinski | MEM-03 (Qdrant broj tačaka), MEM-04 (memory/identity fajlovi) | INFO |
-| Governance | GOV-01 (adoption-tier heuristika AT0–AT5), GOV-02 (incident/AI-Act zapisi) | LOW |
-| SBOM-spremnost | SUPPLY-03 (manifest-inventar + pin-status), `sbom` komanda (CycloneDX 1.6 JSON) | INFO |
+| Harness/identitet | HOST-01, SSH-01/02, IDENT-01/02/03 (secrets-dir imena, auth.json), AIF-01 (identity-fajlovi) | CRITICAL |
+| Config/MCP | CFG-01/02, MCP-01/02 (parsabilnost, inventar, dozvole) | HIGH |
+| Skillovi/supply | SKILL-01/02, LLM08-01 (literal-tajne + placeholder-filter), SUPPLY-01/02 (curl-pipe, unpin), EXT-01 (62 eksterna domena kod nas), SUPPLY-03 (SBOM-spremnost) | HIGH |
+| Tajne | SECRET-01/02 (samo imena, nikad vrijednosti) | MEDIUM |
+| Memorija/Qdrant | MEM-01/02/03 (kolekcije, broj tačaka — kod nas `zakoni-bh`: 108.971), MEM-04 (memory-fajlovi) | INFO |
+| Mreža | NET-01 (710 socketa na Docker-hostu), NET-02 (wildcard osjetljivi servisi — čisto) | MEDIUM |
+| Skeneri/KB/trag | SCAN-01–04 (nuclei + 14.633 templejta), KB-01/02, ARTEX-01/02 | LOW |
+| Governance | GOV-01 (tier-heuristika), GOV-02 (incident/AI-Act zapisi) | LOW |
 
-Svaki nalaz nosi OWASP mapiranje (LLM/ASI/AST), P-tier, **MAESTRO sloj (L1–L8)** i **AIVSS faktore** (10 amplifikacijskih faktora v0.8) — spremno za skoriranje po v1.0 lookup-tabelama nakon 20.12.2026.
+Primjer izlaza (stvarni run, kpro lab): `HANCHUPA SCORE: 92/100 (CRITICAL=0 HIGH=0 ukupno=12) trend: 84 → 92 (+8, n=3) sibling-auditor: 59/100` — Hanchupa i sibling-auditor (26 strožih provjera) stoje odvojeno, ne kao prosjek.
 
-## CI gate i trend
+## Sec-test, moduli, baza, stariji alati, apply
 
-`--fail-under N` ruši CI (exit 1) kad je ocjena ispod praga — obrazac AgentGuardian CI-gatea. Svaki prolaz pamti ocjenu u `audit/.hanchupa-last.json` pa sljedeći ispisuje trend (`84 → 86 (+2)`).
-
-Bodovanje kompatibilno s `agentmujo-security-auditor`: CRITICAL −15, HIGH −8, MEDIUM −4, LOW −1, INFO 0; pod 0.
-
-## Sec-test upravljanje
-
-- **Default je DRY-RUN** — samo ispisuje šta bi se radilo.
-- Pravo skeniranje traži sve troje: meta u `allow.yaml` + `--i-am-authorized` (pisana autorizacija) + čist prolaz `deny.yaml`.
-- `allow.yaml` je deklaracija (armi sesiju, ne ograničava). `deny.yaml` je prisila — statički pregled prije svakog poziva; **deny pobjeđuje allow**. Pošteno ograničenje: statički pregled ne vidi runtime-konstrukcije — zato samo odobrene mete.
-- Težine default `info,low,medium`; `high,critical` tek uz `HANCHUPA_FULL=1`. Timeout cap protiv runawaya.
-- Primjeri: `examples/allow.yaml`, `examples/deny.yaml`.
-
-## Moduli
+Kao dosad (upravljanje nepromijenjeno): default DRY-RUN; allow deklarira, deny blokira; težine i timeout cap; primjeri u `examples/`.
 
 | Modul | Sadržaj |
 |---|---|
-| `hanchupa.py` | engine: audit, inventory, sec-test |
+| `hanchupa.py` | engine: audit (+deep), inventory, sec-test, sbom, apply |
 | `SKILL.md` | OpenCode skill — router i redoslijed rada |
+| `docs/RULES.md` | **puni katalog svih 36 pravila** — mehanika, težine, mapiranja |
 | `modules/kb-matrix.md` | sažeta kontrolna matrica (radi i bez KB-a) |
-| `modules/redteam-registry.json` | 9 vanjskih alata: pentestgpt, hexstrike-ai, agentic-bug-hunter, strix, shannon (AGPL!), pentagi, redamon, nuclei, zimzilla (studija) |
+| `modules/redteam-registry.json` | 9 alata s install-statusom: pentestgpt, hexstrike-ai, agentic-bug-hunter, strix, shannon (AGPL!), pentagi, redamon, nuclei, zimzilla (studija) |
 | `modules/protect-artex.md` | zaštita od ARTEX-klase prijetnji |
 | `modules/siblings.md` | stariji alati kao pozivi: agents-security-tools, security-auditor, git-auditor, euact, Kapetan |
-| `examples/` | allow/deny predlošci |
 
-## Baza znanja (12 unosa, `kpro-lab/baza-znanja`)
+**Baza znanja** (12 unosa, `kpro-lab/baza-znanja`): OWASP Agentic Top 10 · MAS/MAESTRO · Securing V2 · Governance 2.01 · Skills Top 10 · LLM Top 10 · CoSAI Zero Trust · CERT-EU ARTEX · ZimZilla · Red-team alati · AIVSS · CycloneDX. Hanchupa je konzument, ne kopija.
 
-OWASP Agentic Top 10 2026 · MAS Threat Modeling (MAESTRO) · Securing Agentic Apps V2 · Agentic Governance 2.01 · Agentic Skills Top 10 (+verbatim izvori) · LLM Top 10 2026 · CoSAI Zero Trust · CERT-EU ARTEX · ZimZilla studija · Red-team alati · AIVSS scoring · CycloneDX. Hanchupa je konzument baze, ne kopija.
+**Apply** (`apply --id … [--yes]`): samo chmod za CFG-02, SSH-01/02, IDENT-02/03, AIF-01, SECRET-02; zapisnik u `audit/.hanchupa-applied.json`; re-audit obavezan.
 
-## Stariji alati
+## CI i cron
 
-Hanchupa ne vendora tuđi kod. Sibling-repozitoriji žive pored Hanchupe (`/home/sha/agents-security-tools`, `agentmujo-security-auditor`, `agentmujo-git-auditor`, `euact`); `inventory` ih prijavljuje a audit ih preporučuje po fazi (`modules/siblings.md`).
+```bash
+python3 hanchupa.py audit --out audit --fail-under 80   # exit 1 ispod 80
+0 6 * * * cd /home/sha/hanchupa && python3 hanchupa.py audit --out audit --fail-under 80
+```
 
-## Gated primjena (apply)
+## FAQ
 
-`apply --id CFG-02 [--id ...] [--yes]` popravlja **samo dozvole** (chmod) za poznate ID-ove (CFG-02, SSH-01/02, IDENT-02/03, AIF-01, SECRET-02); sve ostalo odbija uz uputu na fix-plan. Bez `--yes` traži eksplicitnu potvrdu; svaka primjena se zapisuje u `audit/.hanchupa-applied.json` (stara → nova dozvola). Nakon primjene obavezan re-audit.
+**Zašto Hanchupa 92 a sibling 59?** Različiti setovi: Hanchupa 36 harness/KB-pravila, sibling 26 strožih provjera — stoje odvojeno, gleda se gori.
+**Zašto LLM08-01 MEDIUM a ne HIGH?** Docs-uzorci (`export FOO="…example…"`) se placeholder-filterom svode na trijažu; pravi format-prefiksi (`sk-/ghp-/AKIA`) ostaju HIGH.
+**Je li sec-test siguran na produkciji?** Ne pokretati bez pisane autorizacije; default težine su ne-destruktivne, ali svaki sken je opterećenje — zato DRY-RUN, allow/deny i timeout cap.
+**Gdje su tajne u izvještaju?** Nigdje — samo imena fajlova/linija i patterna; vrijednosti se ne čitaju.
 
 ## Roadmap
 
-- [x] v1.0.0 — audit engine, inventory, nuclei-omotač, deny-lista
-- [x] v1.1.0 — sibling-detekcija, allow/deny primjeri, KB-matrica
-- [x] v1.2.0 — KB-audit: LLM08 literal-tajne, supply-chain, eksterni domeni, Qdrant, identiteti, AIVSS faktori + MAESTRO sloj
-- [x] v1.4.0 — CycloneDX SBOM generator, MAESTRO-slojevi u izvještaju, nuclei JSON dokazi
-- [x] v1.6.0 — `audit --deep` (sibling bridge), historija ocjena n=20
-- [x] v1.7.0 — KB-ekspanzija: NET izloženost, Qdrant dubina, memory-fajlovi, governance-tier, registry install-status
+- [x] v1.0.0 → v1.7.0 — vidi git log (audit 36 pravila, deep-bridge, SBOM, apply, CI gate, trend)
 - [ ] v1.8.0 — AIVSS v1.0 lookup-skoriranje (nakon 20.12.2026)
 
 ## Doprinos i sigurnost
