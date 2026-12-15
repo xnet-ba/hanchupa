@@ -540,6 +540,28 @@ def run_rules_kb2(d):
     return out
 
 
+SPARK = "▁▂▃▄▅▆▇█"
+
+
+def _sparkline(scores):
+    return "".join(SPARK[min(7, max(0, int(s) * 8 // 101))] for s in scores)
+
+
+def cmd_init_gov(args):
+    out = Path(args.out) / "gov"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "INCIDENT-LOG.md").write_text(
+        "# Incident log (DORA 4h / NIS2 24h ritam)\n\n"
+        "| Datum | Nalaz ID | Opis | Ozbiljnost | Status | Prijavljeno |\n"
+        "|---|---|---|---|---|---|\n| | | | | otvoren | |\n")
+    (out / "AI-ACT-RECORD.md").write_text(
+        "# AI Act zapis (Art. 4 pismenost, Art. 5/50 trijaža)\n\n"
+        "## Obuke\n\n| Datum | Uloga | Tema | Materijal |\n|---|---|---|---|\n| | | | |\n\n"
+        "## Trijaža\n\n- [ ] Zabranjene prakse (Art. 5): NE\n- [ ] Obaveze transparentnosti (Art. 50): NE\n"
+        "- [ ] Visokorizični deployer (human oversight): NE\n")
+    print(f"Governance predlošci → {out}/ (INCIDENT-LOG.md, AI-ACT-RECORD.md)")
+
+
 def cmd_audit(args):
     import datetime as _dt
     facts = collect()
@@ -562,6 +584,7 @@ def cmd_audit(args):
             trend = f"  trend: {hist[-1]['score']} → {sc} ({sc - hist[-1]['score']:+d}, n={len(hist) + 1})"
         hist.append({"score": sc, "date": _dt.date.today().isoformat(), "findings": len(findings)})
         lastp.write_text(json.dumps({"history": hist[-20:]}))
+        trend += f"  [{_sparkline([h['score'] for h in hist[-20:] if isinstance(h.get('score'), int)])}]"
     except OSError:
         pass
     deep_note = ""
@@ -754,6 +777,7 @@ def main():
     s = sub.add_parser("sbom"); s.add_argument("--out", default="audit"); s.set_defaults(fn=cmd_sbom)
     p = sub.add_parser("apply"); p.add_argument("--id", action="append", required=True)
     p.add_argument("--yes", action="store_true"); p.set_defaults(fn=cmd_apply)
+    g = sub.add_parser("init-gov"); g.add_argument("--out", default="audit"); g.set_defaults(fn=cmd_init_gov)
     args = ap.parse_args(); args.fn(args)
 
 

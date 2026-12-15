@@ -2,7 +2,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-blue.svg)](hanchupa.py)
-[![Version](https://img.shields.io/badge/Version-1.7.0-orange.svg)](SKILL.md)
+[![Version](https://img.shields.io/badge/Version-1.8.0-orange.svg)](SKILL.md)
 [![Platform](https://img.shields.io/badge/Platform-Linux%20%7C%20WSL-lightgrey.svg)](README.md)
 [![No dependencies](https://img.shields.io/badge/Dependencies-stdlib%20only-brightgreen.svg)](hanchupa.py)
 [![Rules](https://img.shields.io/badge/Audit%20rules-36-blue.svg)](docs/RULES.md)
@@ -14,6 +14,7 @@ python3 hanchupa.py audit --out audit/       # read-only audit, ocjena 0-100
 python3 hanchupa.py audit --out audit --deep # + sibling dubinski audit u audit/sibling/
 python3 hanchupa.py inventory                # šta postoji: harness, skillovi, alati, KB
 python3 hanchupa.py sbom --out audit          # CycloneDX 1.6 SBOM iz pronađenih manifesta
+python3 hanchupa.py init-gov --out audit      # incident-log + AI-Act predlošci u audit/gov/
 python3 hanchupa.py apply --id CFG-02         # gated primjena safe-dozvola (samo chmod, uz potvrdu)
 python3 hanchupa.py sec-test --target https://meta.example --allow examples/allow.yaml --deny examples/deny.yaml
 ```
@@ -64,9 +65,10 @@ Kao dosad (upravljanje nepromijenjeno): default DRY-RUN; allow deklarira, deny b
 
 | Modul | Sadržaj |
 |---|---|
-| `hanchupa.py` | engine: audit (+deep), inventory, sec-test, sbom, apply |
+| `hanchupa.py` | engine: audit (+deep), inventory, sec-test, sbom, apply, init-gov |
 | `SKILL.md` | OpenCode skill — router i redoslijed rada |
 | `docs/RULES.md` | **puni katalog svih 36 pravila** — mehanika, težine, mapiranja |
+| `docs/ROG.md` | pokretanje na ROG labu (WSL/Windows) |
 | `modules/kb-matrix.md` | sažeta kontrolna matrica (radi i bez KB-a) |
 | `modules/redteam-registry.json` | 9 alata s install-statusom: pentestgpt, hexstrike-ai, agentic-bug-hunter, strix, shannon (AGPL!), pentagi, redamon, nuclei, zimzilla (studija) |
 | `modules/protect-artex.md` | zaštita od ARTEX-klase prijetnji |
@@ -93,7 +95,8 @@ python3 hanchupa.py audit --out audit --fail-under 80   # exit 1 ispod 80
 ## Roadmap
 
 - [x] v1.0.0 → v1.7.0 — vidi git log (audit 36 pravila, deep-bridge, SBOM, apply, CI gate, trend)
-- [ ] v1.8.0 — AIVSS v1.0 lookup-skoriranje (nakon 20.12.2026)
+- [x] v1.8.0 — `init-gov` predlošci, sparkline trenda, `docs/ROG.md`
+- [ ] v1.9.0 — AIVSS v1.0 lookup-skoriranje (nakon 20.12.2026)
 
 ## Doprinos i sigurnost
 
