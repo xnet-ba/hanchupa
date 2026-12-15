@@ -2,7 +2,7 @@
 name: hanchupa
 description: Sveobuhvatni audit i sec-test alat za OpenCode i harnesse. Glavni zadatak AUDIT (read-only, ocjena 0-100 + fix-plan); sec-test samo uz autorizaciju i opseg (default DRY-RUN). Ujedinjuje agents-security-tools, security-auditor, git-auditor, euact, Kapetan katalog, OWASP/CoSAI/CERT-EU bazu znanja i vanjske skenere (nuclei i dr.).
 tools: Read, Grep, Glob, Bash, Write, Edit
-metadata: {version: "1.6.0", kb: "kpro-lab/baza-znanja (12 unosa, 2026-12-15)", license: "MIT"}
+metadata: {version: "1.7.0", kb: "kpro-lab/baza-znanja (12 unosa, 2026-12-15)", license: "MIT"}
 ---
 
 # Hanchupa — audit prvo, test uz dozvolu

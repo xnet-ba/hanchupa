@@ -2,7 +2,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-blue.svg)](hanchupa.py)
-[![Version](https://img.shields.io/badge/Version-1.6.0-orange.svg)](SKILL.md)
+[![Version](https://img.shields.io/badge/Version-1.7.0-orange.svg)](SKILL.md)
 [![Platform](https://img.shields.io/badge/Platform-Linux%20%7C%20WSL-lightgrey.svg)](README.md)
 [![No dependencies](https://img.shields.io/badge/Dependencies-stdlib%20only-brightgreen.svg)](hanchupa.py)
 
@@ -33,7 +33,7 @@ flowchart LR
 
 Audit nikad ne čita niti ispisuje vrijednosti tajni — samo imena. Izlazi idu u `audit/` (gitignored).
 
-## Šta provjerava (30 pravila)
+## Šta provjerava (36 pravila)
 
 | Grupa | Pravila | Max težina |
 |---|---|---|
@@ -43,6 +43,9 @@ Audit nikad ne čita niti ispisuje vrijednosti tajni — samo imena. Izlazi idu 
 | Tajne | SECRET-01/02 (env-imena, .env) | MEDIUM |
 | Memorija | MEM-01/02 (Qdrant kolekcije — samo imena) | INFO |
 | Skeneri/KB/trag | SCAN-01/02/03, SCAN-04 (svježina templejta), KB-01/02, ARTEX-01/02 (audit-trag) | LOW |
+| Mreža (CERT-EU) | NET-01 (slušajući portovi/wildcard), NET-02 (osjetljivi servisi na wildcardu) | MEDIUM |
+| Memorija dubinski | MEM-03 (Qdrant broj tačaka), MEM-04 (memory/identity fajlovi) | INFO |
+| Governance | GOV-01 (adoption-tier heuristika AT0–AT5), GOV-02 (incident/AI-Act zapisi) | LOW |
 | SBOM-spremnost | SUPPLY-03 (manifest-inventar + pin-status), `sbom` komanda (CycloneDX 1.6 JSON) | INFO |
 
 Svaki nalaz nosi OWASP mapiranje (LLM/ASI/AST), P-tier, **MAESTRO sloj (L1–L8)** i **AIVSS faktore** (10 amplifikacijskih faktora v0.8) — spremno za skoriranje po v1.0 lookup-tabelama nakon 20.12.2026.
@@ -91,8 +94,9 @@ Hanchupa ne vendora tuđi kod. Sibling-repozitoriji žive pored Hanchupe (`/home
 - [x] v1.1.0 — sibling-detekcija, allow/deny primjeri, KB-matrica
 - [x] v1.2.0 — KB-audit: LLM08 literal-tajne, supply-chain, eksterni domeni, Qdrant, identiteti, AIVSS faktori + MAESTRO sloj
 - [x] v1.4.0 — CycloneDX SBOM generator, MAESTRO-slojevi u izvještaju, nuclei JSON dokazi
-- [x] v1.6.0 — `audit --deep` (sibling-auditor bridge, skor usporedba), historija ocjena (n=20)
-- [ ] v1.7.0 — AIVSS v1.0 lookup-skoriranje (nakon 20.12.2026)
+- [x] v1.6.0 — `audit --deep` (sibling bridge), historija ocjena n=20
+- [x] v1.7.0 — KB-ekspanzija: NET izloženost, Qdrant dubina, memory-fajlovi, governance-tier, registry install-status
+- [ ] v1.8.0 — AIVSS v1.0 lookup-skoriranje (nakon 20.12.2026)
 
 ## Doprinos i sigurnost
 

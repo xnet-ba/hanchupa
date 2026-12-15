@@ -122,7 +122,7 @@ def run_rules(d):
     else:
         out.append(f("LOW", "KB-02", "Baza znanja nije nađena", str(KB_DEFAULT),
                      "—", "Postaviti HANCHUPA_KB ili klonirati bazu.", "P2"))
-    return out + run_rules_kb(d)
+    return out + run_rules_kb(d) + run_rules_kb2(d)
 
 
 def score(findings):
@@ -433,6 +433,113 @@ def cmd_sbom(args):
     print(f"SBOM: {len(comps)} komponenti → {out}/sbom.cdx.json (CycloneDX 1.6)")
 
 
+def _listening_sockets():
+    """Parse /proc/net/tcp{,6} — read-only popis slušajućih socketa. Vraća [(ip, port)]."""
+    out = []
+    for fn in ("/proc/net/tcp", "/proc/net/tcp6"):
+        try:
+            lines = Path(fn).read_text().splitlines()[1:]
+        except OSError:
+            continue
+        for ln in lines:
+            p = ln.split()
+            if len(p) < 4 or p[3] != "0A":
+                continue
+            try:
+                ip_hex, port_hex = p[1].rsplit(":", 1)
+                port = int(port_hex, 16)
+                if len(ip_hex) == 8:
+                    ip = ".".join(str(int(ip_hex[i:i + 2], 16)) for i in (6, 4, 2, 0))
+                else:
+                    ip = "::" if set(ip_hex) == {"0"} else "v6"
+                out.append((ip, port))
+            except ValueError:
+                pass
+    return out
+
+
+SENSITIVE_PORTS = {6333: "qdrant", 6334: "qdrant-grpc", 11434: "ollama", 5432: "postgres",
+                   3306: "mysql", 27017: "mongo", 6379: "redis", 9200: "elastic",
+                   13100: "ghidra", 13101: "ghidra-ssl", 13102: "ghidra-stream"}
+
+
+def run_rules_kb2(d):
+    """Drugi sloj KB-pravila: mreža, Qdrant dubina, memorijski fajlovi, governance."""
+    out = []
+    socks = _listening_sockets()
+    if socks:
+        wild = sorted({port for ip, port in socks if ip in ("0.0.0.0", "::", "v6")})
+        out.append(f("INFO", "NET-01", f"Slušajućih portova: {len(socks)}",
+                     "wildcard: " + (", ".join(map(str, wild)) or "nema"),
+                     "CERT-EU/immediate", "Uporediti s inventarom izloženosti; samo nužni vani.", "P1",
+                     ["Tools"], "L4"))
+        risky = [(p, SENSITIVE_PORTS[p]) for p in wild if p in SENSITIVE_PORTS]
+        if risky:
+            out.append(f("MEDIUM", "NET-02", "Osjetljiv servis na wildcard-bindu",
+                         ", ".join(f"{p} ({s})" for p, s in risky),
+                         "CERT-EU/ASI03", "Vezati na localhost/tailnet ili firewall; provjeriti auth.",
+                         "P0", ["Identity", "Tools"], "L4"))
+    try:
+        import http.client
+        conn = http.client.HTTPConnection("127.0.0.1", 6333, timeout=2)
+        conn.request("GET", "/collections")
+        r = conn.getresponse()
+        if r.status == 200:
+            for c in json.loads(r.read().decode()).get("result", {}).get("collections", []):
+                name = c.get("name", "?")
+                try:
+                    c2 = http.client.HTTPConnection("127.0.0.1", 6333, timeout=2)
+                    c2.request("GET", f"/collections/{name}")
+                    r2 = c2.getresponse()
+                    if r2.status == 200:
+                        res = json.loads(r2.read().decode()).get("result", {})
+                        pts = res.get("points_count", "?")
+                        out.append(f("INFO", "MEM-03", f"Qdrant '{name}': {pts} tačaka",
+                                     "samo metapodaci", "LLM09/ASI06",
+                                     "Trust-decay + rollback procedura za velike kolekcije.", "P2",
+                                     ["Persistence", "Context"], "L2"))
+                    c2.close()
+                except (OSError, ValueError, KeyError):
+                    pass
+        conn.close()
+    except (OSError, ValueError, KeyError):
+        pass
+    mem_hits = []
+    for base in [str(HOME), str(HOME / ".config" / "opencode")] + [v["path"] for v in d["skills"].values()][:50]:
+        for fn in ("MEMORY.md", "SOUL.md", "AGENTS.md"):
+            p = Path(base) / fn
+            try:
+                if p.is_file():
+                    mem_hits.append(f"{p} ({_mode(p)})")
+            except OSError:
+                pass
+    if mem_hits:
+        out.append(f("INFO", "MEM-04", f"Memorijski/identity fajlovi: {len(mem_hits)}",
+                     "; ".join(mem_hits[:8]), "AST03/ASI06",
+                     "Samo nužnima write; ostalo read-only.", "P1",
+                     ["Persistence", "Identity"], "L2"))
+    tier_bits = []
+    if d["scanners"].get("nuclei") or any(v["count"] for v in d["skills"].values()):
+        tier_bits.append("AT4 (code-executing alati/agent-skills prisutni)")
+    if d["mcp"]:
+        tier_bits.append("AT2/AT5 (platform + vlastiti agenti preko MCP-a)")
+    tier_bits.append("AT0 (shadow AI) — neprovjereno, popisati")
+    out.append(f("INFO", "GOV-01", "Procjena adoption-tiera (heuristika)",
+                 "; ".join(tier_bits), "Governance/maturity",
+                 "Dovesti upravljanje na najviši pronađeni tier; AT0 popisati prvo.", "P1",
+                 ["Identity"], "L6"))
+    gov_docs = [p for pat in ("*incident*", "*AI-Act*", "*eu-act*", "*AI_ACT*")
+                for p in Path(str(HOME / "kpro-lab")).glob(pat)]
+    if gov_docs or (HOME / "kpro-lab" / "audit").is_dir():
+        out.append(f("INFO", "GOV-02", "Governance artefakti postoje",
+                     ", ".join(p.name for p in gov_docs[:5]) or "audit/ dir",
+                     "Governance/NIS2", "Držati incident-trag i AI Act zapise ažurnima.", "P2", [], "L6"))
+    else:
+        out.append(f("LOW", "GOV-02", "Nema incident/AI-Act zapisa", "kpro-lab bez tragova",
+                     "Governance/NIS2", "Uspostaviti incident-log (DORA 4h / NIS2 24h ritam).", "P1", [], "L6"))
+    return out
+
+
 def cmd_audit(args):
     import datetime as _dt
     facts = collect()
@@ -576,7 +683,13 @@ def cmd_inventory(args):
         print(f"  {k}: {v or 'NEMA'}")
     print("== red-team registar ==")
     for t in reg.get("tools", []):
+        inst = shutil.which(t["name"]) if t["name"] in ("nuclei", "nmap", "sqlmap", "nikto") else None
         print(f"  {t['name']}: {t['repo']} [{t['license']}] — {t['use']}")
+        print(f"    instalirano: {inst or 'NEMA (' + t['install'] + ')'}")
+    tpl = [p for p in [HOME / "nuclei-templates"] if p.is_dir()]
+    if tpl:
+        n = sum(1 for _ in tpl[0].rglob("*.yaml"))
+        print(f"== nuclei templejti == {n} (svježe: hanchupa audit → SCAN-04)")
     print(f"== baza znanja == {'DA (' + str(facts['kb_entries']) + ')' if facts['kb'] else 'NEMA @ ' + str(KB_DEFAULT)}")
 
 
