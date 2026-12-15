@@ -1,0 +1,17 @@
+# deny.yaml — prisilna deny-lista (primjer; kopirati i popuniti)
+#
+# ENFORCED: poklapanje stringa u meti = prekid prije bilo kakvog paketa.
+# deny pobjeđuje allow. Uvijek unijeti: produkciju, treće strane, shared infrastrukturu.
+#
+# POŠTENO OGRANIČENJE: statički pregled komandne linije — ne prati redirecte,
+# ne rješava DNS, ne vidi runtime-konstrukcije ($(…), base64). Guard-rail, ne garancija.
+
+domain:
+  - produkcija.example.com
+  - treci-servis.example.net
+
+ip:
+  - 203.0.113.66
+
+cidr:
+  - 198.51.100.0/24

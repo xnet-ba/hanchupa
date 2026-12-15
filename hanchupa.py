@@ -170,8 +170,15 @@ def cmd_inventory(args):
     facts = collect()
     reg_path = Path(__file__).parent / "modules" / "redteam-registry.json"
     reg = json.loads(reg_path.read_text()) if reg_path.exists() else {}
+    root = Path(__file__).parent.parent
     print("== harness ==")
     print(f"user={facts['user']} uid={facts['uid']}")
+    print("== siblings ==")
+    for s in ["agents-security-tools", "agentmujo-security-auditor",
+              "agentmujo-git-auditor", "euact"]:
+        where = root / s
+        print(f"  {s}: {'DA @ ' + str(where) if where.is_dir() else 'NEMA (klonirati pored hanchupe)'}")
+    print("  AgentMujoKapetan: privatan katalog (samo referenca)")
     print("== skills ==")
     for k, v in facts["skills"].items():
         print(f"  {k}: {v['count']} @ {v['path']}")

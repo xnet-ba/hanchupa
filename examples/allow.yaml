@@ -1,0 +1,14 @@
+# allow.yaml — deklaracija mete (primjer; kopirati i popuniti)
+#
+# Prisustvo ovog fajla ARMI sec-test sesiju (kao danger-mode).
+# NIJE ograda: ništa ne blokira. Jedina blokada je deny.yaml.
+# Meta MORA biti ovdje + pisana autorizacija + --i-am-authorized.
+
+domain:
+  - meta.example.com
+
+ip:
+  - 192.0.2.10
+
+cidr:
+  - 192.0.2.0/28
