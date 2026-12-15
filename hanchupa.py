@@ -444,17 +444,40 @@ def cmd_audit(args):
     trend = ""
     try:
         lastp = Path(args.out) / ".hanchupa-last.json"
+        hist = []
         if lastp.exists():
-            prev = json.loads(lastp.read_text()).get("score")
-            if isinstance(prev, int) and prev != sc:
-                trend = f"  trend: {prev} → {sc} ({sc - prev:+d})"
-        lastp.write_text(json.dumps({"score": sc, "date": _dt.date.today().isoformat(),
-                                     "findings": len(findings)}))
+            old = json.loads(lastp.read_text())
+            hist = old.get("history", [])
+            if not hist and "score" in old:
+                hist = [{"score": old["score"], "date": old.get("date", "?"),
+                         "findings": old.get("findings", "?")}]
+        if hist and isinstance(hist[-1].get("score"), int) and hist[-1]["score"] != sc:
+            trend = f"  trend: {hist[-1]['score']} → {sc} ({sc - hist[-1]['score']:+d}, n={len(hist) + 1})"
+        hist.append({"score": sc, "date": _dt.date.today().isoformat(), "findings": len(findings)})
+        lastp.write_text(json.dumps({"history": hist[-20:]}))
     except OSError:
         pass
+    deep_note = ""
+    if args.deep:
+        sib = Path(__file__).parent.parent / "agentmujo-security-auditor" / "run_audit.py"
+        if sib.is_file():
+            sout = Path(args.out) / "sibling"
+            try:
+                r = subprocess.run([sys.executable, str(sib), "--out", str(sout)],
+                                   capture_output=True, text=True, timeout=300)
+                m = re.search(r"SECURITY SCORE:\s*(\d+)", r.stdout)
+                sscore = m.group(1) if m else "?"
+                deep_note = f"  sibling-auditor: {sscore}/100 ({sout}/audit-report.md)"
+                rep_path = Path(args.out) / "audit-report.md"
+                rep_path.write_text(rep_path.read_text() + "\n## Sibling dubinski audit\n\n"
+                                    f"- skor: `{sscore}/100`\n- izvještaj: `{sout}/audit-report.md`\n")
+            except (OSError, subprocess.TimeoutExpired) as e:
+                deep_note = f"  sibling-auditor GREŠKA: {e}"
+        else:
+            deep_note = "  sibling-auditor: NEMA (klonirati agentmujo-security-auditor pored hanchupe)"
     crit = sum(1 for x in findings if x["severity"] == "CRITICAL")
     high = sum(1 for x in findings if x["severity"] == "HIGH")
-    print(f"HANCHUPA SCORE: {sc}/100  (CRITICAL={crit} HIGH={high} ukupno={len(findings)}){trend}")
+    print(f"HANCHUPA SCORE: {sc}/100  (CRITICAL={crit} HIGH={high} ukupno={len(findings)}){trend}{deep_note}")
     print(f"izvještaj: {args.out}/audit-report.md  fix-plan: {args.out}/fix-plan.md")
     if args.fail_under is not None and sc < args.fail_under:
         print(f"FAIL-UNDER: {sc} < {args.fail_under} — CI gate pao.")
@@ -608,7 +631,7 @@ def cmd_sectest(args):
 def main():
     ap = argparse.ArgumentParser(prog="hanchupa", description="Hanchupa — audit (default) i sec-test (gated).")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    a = sub.add_parser("audit"); a.add_argument("--out", default="audit"); a.add_argument("--json", action="store_true"); a.add_argument("--fail-under", type=int, default=None); a.set_defaults(fn=cmd_audit)
+    a = sub.add_parser("audit"); a.add_argument("--out", default="audit"); a.add_argument("--json", action="store_true"); a.add_argument("--fail-under", type=int, default=None); a.add_argument("--deep", action="store_true"); a.set_defaults(fn=cmd_audit)
     b = sub.add_parser("inventory"); b.set_defaults(fn=cmd_inventory)
     c = sub.add_parser("sec-test"); c.add_argument("--target", required=True)
     c.add_argument("--allow", required=True); c.add_argument("--deny", required=True)
