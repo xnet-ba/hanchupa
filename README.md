@@ -2,7 +2,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-blue.svg)](hanchupa.py)
-[![Version](https://img.shields.io/badge/Version-1.4.0-orange.svg)](SKILL.md)
+[![Version](https://img.shields.io/badge/Version-1.5.0-orange.svg)](SKILL.md)
 [![Platform](https://img.shields.io/badge/Platform-Linux%20%7C%20WSL-lightgrey.svg)](README.md)
 [![No dependencies](https://img.shields.io/badge/Dependencies-stdlib%20only-brightgreen.svg)](hanchupa.py)
 
@@ -12,6 +12,7 @@ Jedan alat, dva režima: **AUDIT** (default, read-only, ocjena 0–100 + fix-pla
 python3 hanchupa.py audit --out audit/       # read-only audit, ocjena 0-100
 python3 hanchupa.py inventory                # šta postoji: harness, skillovi, alati, KB
 python3 hanchupa.py sbom --out audit          # CycloneDX 1.6 SBOM iz pronađenih manifesta
+python3 hanchupa.py apply --id CFG-02         # gated primjena safe-dozvola (samo chmod, uz potvrdu)
 python3 hanchupa.py sec-test --target https://meta.example --allow examples/allow.yaml --deny examples/deny.yaml
 ```
 
@@ -77,15 +78,20 @@ OWASP Agentic Top 10 2026 · MAS Threat Modeling (MAESTRO) · Securing Agentic A
 
 ## Stariji alati
 
-Hanchupa ne vendora tuđi kod. Ako su sibling-repozitoriji klonirani pored (`../agents-security-tools`, `../agentmujo-security-auditor`, …), `inventory` ih prijavljuje a audit ih preporučuje po fazi (`modules/siblings.md`).
+Hanchupa ne vendora tuđi kod. Sibling-repozitoriji žive pored Hanchupe (`/home/sha/agents-security-tools`, `agentmujo-security-auditor`, `agentmujo-git-auditor`, `euact`); `inventory` ih prijavljuje a audit ih preporučuje po fazi (`modules/siblings.md`).
+
+## Gated primjena (apply)
+
+`apply --id CFG-02 [--id ...] [--yes]` popravlja **samo dozvole** (chmod) za poznate ID-ove (CFG-02, SSH-01/02, IDENT-02/03, AIF-01, SECRET-02); sve ostalo odbija uz uputu na fix-plan. Bez `--yes` traži eksplicitnu potvrdu; svaka primjena se zapisuje u `audit/.hanchupa-applied.json` (stara → nova dozvola). Nakon primjene obavezan re-audit.
 
 ## Roadmap
 
 - [x] v1.0.0 — audit engine, inventory, nuclei-omotač, deny-lista
 - [x] v1.1.0 — sibling-detekcija, allow/deny primjeri, KB-matrica
 - [x] v1.2.0 — KB-audit: LLM08 literal-tajne, supply-chain, eksterni domeni, Qdrant, identiteti, AIVSS faktori + MAESTRO sloj
-- [x] v1.4.0 — CycloneDX SBOM generator, izvještaj po MAESTRO slojevima, nuclei JSON dokazi (`--out`)
-- [ ] v1.5.0 — AIVSS v1.0 lookup-skoriranje (nakon 20.12.2026), gated fix-plan applier za safe-dozvole
+- [x] v1.4.0 — CycloneDX SBOM generator, MAESTRO-slojevi u izvještaju, nuclei JSON dokazi
+- [x] v1.5.0 — gated `apply` (chmod-only, potvrda, zapisnik), sibling-repozitoriji klonirani, re-audit potvrda
+- [ ] v1.6.0 — AIVSS v1.0 lookup-skoriranje (nakon 20.12.2026)
 
 ## Doprinos i sigurnost
 

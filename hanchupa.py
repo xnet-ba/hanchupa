@@ -461,6 +461,76 @@ def cmd_audit(args):
         sys.exit(1)
 
 
+AUTO_FIXABLE = {"CFG-02", "SSH-01", "SSH-02", "IDENT-02", "IDENT-03", "AIF-01", "SECRET-02"}
+
+
+def _fix_targets(rid, facts):
+    """Vraća [(path, mode)] za poznate ID-ove; samo chmod, nikad sadržaj."""
+    t = []
+    if rid == "CFG-02" and facts.get("opencode_json"):
+        t.append((facts["opencode_json"]["path"], 0o600))
+    elif rid == "SSH-01":
+        t.append((str(HOME / ".ssh"), 0o700))
+    elif rid == "SSH-02":
+        for name, mode in facts.get("ssh", {}).items():
+            if name != "dir_mode" and mode not in ("0o600", "0o400", "?"):
+                t.append((str(HOME / ".ssh" / name), 0o600))
+    elif rid == "IDENT-02":
+        t.append((str(HOME / ".secrets"), 0o700))
+    elif rid == "IDENT-03":
+        t.append((str(HOME / ".config" / "opencode" / "auth.json"), 0o600))
+    elif rid == "AIF-01":
+        for cand in [HOME / "AGENTS.md", HOME / ".config" / "opencode" / "AGENTS.md"]:
+            if cand.exists() and cand.stat().st_mode & 0o002:
+                cur = stat.S_IMODE(cand.stat().st_mode)
+                t.append((str(cand), cur & ~0o002))
+    elif rid == "SECRET-02":
+        for dot in facts.get("dotenv", []):
+            t.append((dot, 0o600))
+    return t
+
+
+def cmd_apply(args):
+    facts = collect()
+    findings = {x["id"]: x for x in run_rules(facts)}
+    plan = []
+    for rid in args.id:
+        if rid not in AUTO_FIXABLE:
+            print(f"{rid}: NIJE auto-fixable — uradi ručno po fix-planu."); continue
+        if rid not in findings:
+            print(f"{rid}: nije nađen u zadnjem auditu — ništa za popraviti."); continue
+        for path, mode in _fix_targets(rid, facts):
+            plan.append((rid, path, mode))
+    if not plan:
+        print("Nema izvodljivih primjena."); return
+    print("Plan primjene (samo chmod, sadržaj se ne dira):")
+    for rid, path, mode in plan:
+        print(f"  {rid}: {path} → {oct(mode)}")
+    if not args.yes:
+        ans = input("Primijeniti? (da/NE) ").strip().lower()
+        if ans not in ("da", "yes", "y"):
+            print("Odustano."); return
+    applied = []
+    for rid, path, mode in plan:
+        try:
+            old = stat.S_IMODE(os.stat(path).st_mode)
+            os.chmod(path, mode)
+            applied.append({"id": rid, "path": path, "old": oct(old), "new": oct(mode)})
+            print(f"OK {rid}: {path} {oct(old)} → {oct(mode)}")
+        except OSError as e:
+            print(f"GREŠKA {rid}: {path}: {e}")
+    try:
+        logp = Path("audit") / ".hanchupa-applied.json"
+        logp.parent.mkdir(parents=True, exist_ok=True)
+        hist = json.loads(logp.read_text()) if logp.exists() else []
+        import datetime as _dt
+        hist.append({"date": _dt.date.today().isoformat(), "applied": applied})
+        logp.write_text(json.dumps(hist, indent=1))
+    except OSError:
+        pass
+    print("Ponovno pokreni audit za potvrdu (fix-plan redoslijed ostaje).")
+
+
 def cmd_inventory(args):
     facts = collect()
     reg_path = Path(__file__).parent / "modules" / "redteam-registry.json"
@@ -546,6 +616,8 @@ def main():
     c.add_argument("--out", default=None)
     c.set_defaults(fn=cmd_sectest)
     s = sub.add_parser("sbom"); s.add_argument("--out", default="audit"); s.set_defaults(fn=cmd_sbom)
+    p = sub.add_parser("apply"); p.add_argument("--id", action="append", required=True)
+    p.add_argument("--yes", action="store_true"); p.set_defaults(fn=cmd_apply)
     args = ap.parse_args(); args.fn(args)
 
 
