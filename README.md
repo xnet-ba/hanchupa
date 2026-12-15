@@ -2,7 +2,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-blue.svg)](hanchupa.py)
-[![Version](https://img.shields.io/badge/Version-1.3.0-orange.svg)](SKILL.md)
+[![Version](https://img.shields.io/badge/Version-1.4.0-orange.svg)](SKILL.md)
 [![Platform](https://img.shields.io/badge/Platform-Linux%20%7C%20WSL-lightgrey.svg)](README.md)
 [![No dependencies](https://img.shields.io/badge/Dependencies-stdlib%20only-brightgreen.svg)](hanchupa.py)
 
@@ -11,6 +11,7 @@ Jedan alat, dva režima: **AUDIT** (default, read-only, ocjena 0–100 + fix-pla
 ```bash
 python3 hanchupa.py audit --out audit/       # read-only audit, ocjena 0-100
 python3 hanchupa.py inventory                # šta postoji: harness, skillovi, alati, KB
+python3 hanchupa.py sbom --out audit          # CycloneDX 1.6 SBOM iz pronađenih manifesta
 python3 hanchupa.py sec-test --target https://meta.example --allow examples/allow.yaml --deny examples/deny.yaml
 ```
 
@@ -40,7 +41,7 @@ Audit nikad ne čita niti ispisuje vrijednosti tajni — samo imena. Izlazi idu 
 | Tajne | SECRET-01/02 (env-imena, .env) | MEDIUM |
 | Memorija | MEM-01/02 (Qdrant kolekcije — samo imena) | INFO |
 | Skeneri/KB/trag | SCAN-01/02/03, SCAN-04 (svježina templejta), KB-01/02, ARTEX-01/02 (audit-trag) | LOW |
-| SBOM-spremnost | SUPPLY-03 (manifest-inventar + pin-status kao podloga CycloneDX SBOM-u) | INFO |
+| SBOM-spremnost | SUPPLY-03 (manifest-inventar + pin-status), `sbom` komanda (CycloneDX 1.6 JSON) | INFO |
 
 Svaki nalaz nosi OWASP mapiranje (LLM/ASI/AST), P-tier, **MAESTRO sloj (L1–L8)** i **AIVSS faktore** (10 amplifikacijskih faktora v0.8) — spremno za skoriranje po v1.0 lookup-tabelama nakon 20.12.2026.
 
@@ -83,8 +84,8 @@ Hanchupa ne vendora tuđi kod. Ako su sibling-repozitoriji klonirani pored (`../
 - [x] v1.0.0 — audit engine, inventory, nuclei-omotač, deny-lista
 - [x] v1.1.0 — sibling-detekcija, allow/deny primjeri, KB-matrica
 - [x] v1.2.0 — KB-audit: LLM08 literal-tajne, supply-chain, eksterni domeni, Qdrant, identiteti, AIVSS faktori + MAESTRO sloj
-- [x] v1.3.0 — CI gate (--fail-under), SBOM-spremnost, svježina templejta, trend ocjene
-- [ ] v1.4.0 — AIVSS v1.0 lookup-skoriranje (nakon 20.12.2026), generiranje CycloneDX SBOM-a
+- [x] v1.4.0 — CycloneDX SBOM generator, izvještaj po MAESTRO slojevima, nuclei JSON dokazi (`--out`)
+- [ ] v1.5.0 — AIVSS v1.0 lookup-skoriranje (nakon 20.12.2026), gated fix-plan applier za safe-dozvole
 
 ## Doprinos i sigurnost
 

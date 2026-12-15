@@ -152,6 +152,13 @@ def write_reports(findings, facts, outdir):
             rep += [f"## [{sev}] {x['id']} — {x['title']}", f"- dokaz: `{x['evidence']}`",
                     f"- owasp: {x['owasp']} | tier: {x['tier']}" + (f" | {' | '.join(extra)}" if extra else ""),
                     f"- mjera: {x['fix']}", ""]
+    layers = {}
+    for x in findings:
+        if x.get("layer"):
+            layers.setdefault(x["layer"], []).append(f"{x['severity']}/{x['id']}")
+    if layers:
+        rep += ["## Po MAESTRO slojevima",
+                "".join(f"\n- **{l}**: " + ", ".join(v) for l, v in sorted(layers.items())), ""]
     (outdir / "audit-report.md").write_text("\n".join(rep))
     fix = [f"# Hanchupa fix-plan (redoslijed: CRITICAL → HIGH → MEDIUM → LOW)",
            "_Potvrda čovjeka obavezna za CRITICAL/HIGH._", ""]
@@ -306,20 +313,9 @@ def run_rules_kb(d):
         out.append(f("LOW", "ARTEX-02", "Nema lokalnog agent audit-traga", str(audit_log),
                      "ASI10/Governance", "Uspostaviti immutable log odluka prije red-teama.", "P1",
                      ["Opacity"], "L5"))
-    manifests, unpinned = [], []
-    seen_dirs = {str(Path(__file__).parent)}
-    seen_dirs.update(v["path"] for v in d["skills"].values())
-    for base in sorted(seen_dirs):
-        bp = Path(base)
-        if not bp.is_dir():
-            continue
-        for mf in sorted(bp.glob("requirements*.txt")) + sorted(bp.glob("package.json")) \
-                + sorted(bp.glob("pyproject.toml")) + sorted(bp.glob("go.mod")) + sorted(bp.glob("Cargo.toml")):
-            manifests.append(str(mf))
-        for sub in [p for p in bp.iterdir() if p.is_dir()][:200]:
-            for mf in sorted(sub.glob("requirements*.txt")) + sorted(sub.glob("package.json")):
-                manifests.append(str(mf))
-    for mf in sorted(set(manifests))[:400]:
+    manifests = _find_manifests(roots)
+    unpinned = []
+    for mf in manifests[:400]:
         try:
             text = Path(mf).read_text(errors="ignore")
         except OSError:
@@ -361,6 +357,80 @@ def run_rules_kb(d):
                      f"najnoviji: {_t.strftime('%Y-%m-%d', _t.localtime(newest))}",
                      "sec-test", "Osvježiti templejte prije sec-testa.", "P2", [], ""))
     return out
+
+
+def _find_manifests(roots):
+    found = []
+    for base in sorted(set(roots)):
+        bp = Path(base)
+        if not bp.is_dir():
+            continue
+        for mf in sorted(bp.glob("requirements*.txt")) + sorted(bp.glob("package.json")) \
+                + sorted(bp.glob("pyproject.toml")) + sorted(bp.glob("go.mod")) + sorted(bp.glob("Cargo.toml")):
+            found.append(str(mf))
+        try:
+            subs = [p for p in bp.iterdir() if p.is_dir()]
+        except OSError:
+            continue
+        for sub in subs[:200]:
+            for mf in sorted(sub.glob("requirements*.txt")) + sorted(sub.glob("package.json")):
+                found.append(str(mf))
+    return sorted(set(found))
+
+
+def _sbom_components(manifests):
+    import uuid as _uuid
+    comps = []
+    for mf in manifests[:400]:
+        try:
+            text = Path(mf).read_text(errors="ignore")
+        except OSError:
+            continue
+        if mf.endswith("requirements.txt") or "/requirements" in mf:
+            for line in text.splitlines():
+                line = line.strip()
+                if not line or line.startswith(("#", "-")):
+                    continue
+                m = re.match(r"^([A-Za-z0-9_.-]+)==([^;\s]+)", line)
+                if m:
+                    name, ver = m.group(1).lower(), m.group(2)
+                    comps.append({"type": "library", "bom-ref": f"pkg:pypi/{name}@{ver}",
+                                  "name": name, "version": ver, "purl": f"pkg:pypi/{name}@{ver}",
+                                  "evidence": mf})
+        elif mf.endswith("package.json"):
+            try:
+                deps = json.loads(text).get("dependencies", {})
+            except (json.JSONDecodeError, AttributeError):
+                continue
+            for name, ver in deps.items():
+                if not isinstance(ver, str):
+                    continue
+                clean = ver.strip().lstrip("^~>=<").strip() or "unknown"
+                comps.append({"type": "library", "bom-ref": f"pkg:npm/{name}@{clean}",
+                              "name": name, "version": clean, "purl": f"pkg:npm/{name}@{clean}",
+                              "evidence": mf})
+    seen, uniq = set(), []
+    for c in comps:
+        if c["bom-ref"] not in seen:
+            seen.add(c["bom-ref"])
+            uniq.append({k: v for k, v in c.items() if k != "evidence"})
+    return uniq
+
+
+def cmd_sbom(args):
+    import uuid as _uuid, datetime as _dt
+    facts = collect()
+    roots = _scan_roots(facts) + [str(Path(__file__).parent)]
+    comps = _sbom_components(_find_manifests(roots))
+    sbom = {"bomFormat": "CycloneDX", "specVersion": "1.6", "serialNumber": f"urn:uuid:{_uuid.uuid4()}",
+            "version": 1, "metadata": {"timestamp": _dt.datetime.now(_dt.timezone.utc).isoformat(),
+                                       "tools": {"components": [{"type": "application", "name": "hanchupa",
+                                                                  "version": "1.4.0"}]}},
+            "components": comps}
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "sbom.cdx.json").write_text(json.dumps(sbom, indent=1))
+    print(f"SBOM: {len(comps)} komponenti → {out}/sbom.cdx.json (CycloneDX 1.6)")
 
 
 def cmd_audit(args):
@@ -454,6 +524,9 @@ def cmd_sectest(args):
         print("nuclei nije instaliran — vidi modules/redteam-registry.json."); sys.exit(3)
     sev = "info,low,medium" if not os.environ.get("HANCHUPA_FULL") else "info,low,medium,high,critical"
     cmd = [nuc, "-u", tgt, "-severity", sev, "-silent", "-nc", "-timeout", "10"]
+    if args.out:
+        Path(args.out).mkdir(parents=True, exist_ok=True)
+        cmd += ["-json-export", str(Path(args.out) / "nuclei.jsonl")]
     print("POKREĆEM:", " ".join(cmd))
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=int(args.timeout))
@@ -470,7 +543,9 @@ def main():
     c = sub.add_parser("sec-test"); c.add_argument("--target", required=True)
     c.add_argument("--allow", required=True); c.add_argument("--deny", required=True)
     c.add_argument("--i-am-authorized", action="store_true"); c.add_argument("--timeout", default="300")
+    c.add_argument("--out", default=None)
     c.set_defaults(fn=cmd_sectest)
+    s = sub.add_parser("sbom"); s.add_argument("--out", default="audit"); s.set_defaults(fn=cmd_sbom)
     args = ap.parse_args(); args.fn(args)
 
 
