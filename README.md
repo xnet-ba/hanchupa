@@ -2,7 +2,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-blue.svg)](hanchupa.py)
-[![Version](https://img.shields.io/badge/Version-1.2.0-orange.svg)](SKILL.md)
+[![Version](https://img.shields.io/badge/Version-1.3.0-orange.svg)](SKILL.md)
 [![Platform](https://img.shields.io/badge/Platform-Linux%20%7C%20WSL-lightgrey.svg)](README.md)
 [![No dependencies](https://img.shields.io/badge/Dependencies-stdlib%20only-brightgreen.svg)](hanchupa.py)
 
@@ -30,7 +30,7 @@ flowchart LR
 
 Audit nikad ne čita niti ispisuje vrijednosti tajni — samo imena. Izlazi idu u `audit/` (gitignored).
 
-## Šta provjerava (28 pravila)
+## Šta provjerava (30 pravila)
 
 | Grupa | Pravila | Max težina |
 |---|---|---|
@@ -39,9 +39,14 @@ Audit nikad ne čita niti ispisuje vrijednosti tajni — samo imena. Izlazi idu 
 | Skillovi | SKILL-01/02, LLM08-01 (literal-tajne, placeholder-filter), SUPPLY-01/02 (curl-pipe, unpinirane zavisnosti), EXT-01 (eksterni domeni), AIF-01 (identity-fajlovi) | HIGH |
 | Tajne | SECRET-01/02 (env-imena, .env) | MEDIUM |
 | Memorija | MEM-01/02 (Qdrant kolekcije — samo imena) | INFO |
-| Skeneri/KB/trag | SCAN-01/02/03, KB-01/02, ARTEX-01/02 (audit-trag) | LOW |
+| Skeneri/KB/trag | SCAN-01/02/03, SCAN-04 (svježina templejta), KB-01/02, ARTEX-01/02 (audit-trag) | LOW |
+| SBOM-spremnost | SUPPLY-03 (manifest-inventar + pin-status kao podloga CycloneDX SBOM-u) | INFO |
 
 Svaki nalaz nosi OWASP mapiranje (LLM/ASI/AST), P-tier, **MAESTRO sloj (L1–L8)** i **AIVSS faktore** (10 amplifikacijskih faktora v0.8) — spremno za skoriranje po v1.0 lookup-tabelama nakon 20.12.2026.
+
+## CI gate i trend
+
+`--fail-under N` ruši CI (exit 1) kad je ocjena ispod praga — obrazac AgentGuardian CI-gatea. Svaki prolaz pamti ocjenu u `audit/.hanchupa-last.json` pa sljedeći ispisuje trend (`84 → 86 (+2)`).
 
 Bodovanje kompatibilno s `agentmujo-security-auditor`: CRITICAL −15, HIGH −8, MEDIUM −4, LOW −1, INFO 0; pod 0.
 
@@ -77,8 +82,9 @@ Hanchupa ne vendora tuđi kod. Ako su sibling-repozitoriji klonirani pored (`../
 
 - [x] v1.0.0 — audit engine, inventory, nuclei-omotač, deny-lista
 - [x] v1.1.0 — sibling-detekcija, allow/deny primjeri, KB-matrica
-- [x] v1.2.0 — KB-audit: 28 pravila, LLM08 literal-tajne (placeholder-filter), supply-chain, eksterni domeni, Qdrant, identiteti, AIVSS faktori + MAESTRO sloj na nalazu
-- [ ] v1.3.0 — AIVSS v1.0 lookup-skoriranje (nakon 20.12.2026), SBOM inventar
+- [x] v1.2.0 — KB-audit: LLM08 literal-tajne, supply-chain, eksterni domeni, Qdrant, identiteti, AIVSS faktori + MAESTRO sloj
+- [x] v1.3.0 — CI gate (--fail-under), SBOM-spremnost, svježina templejta, trend ocjene
+- [ ] v1.4.0 — AIVSS v1.0 lookup-skoriranje (nakon 20.12.2026), generiranje CycloneDX SBOM-a
 
 ## Doprinos i sigurnost
 

@@ -306,20 +306,89 @@ def run_rules_kb(d):
         out.append(f("LOW", "ARTEX-02", "Nema lokalnog agent audit-traga", str(audit_log),
                      "ASI10/Governance", "Uspostaviti immutable log odluka prije red-teama.", "P1",
                      ["Opacity"], "L5"))
+    manifests, unpinned = [], []
+    seen_dirs = {str(Path(__file__).parent)}
+    seen_dirs.update(v["path"] for v in d["skills"].values())
+    for base in sorted(seen_dirs):
+        bp = Path(base)
+        if not bp.is_dir():
+            continue
+        for mf in sorted(bp.glob("requirements*.txt")) + sorted(bp.glob("package.json")) \
+                + sorted(bp.glob("pyproject.toml")) + sorted(bp.glob("go.mod")) + sorted(bp.glob("Cargo.toml")):
+            manifests.append(str(mf))
+        for sub in [p for p in bp.iterdir() if p.is_dir()][:200]:
+            for mf in sorted(sub.glob("requirements*.txt")) + sorted(sub.glob("package.json")):
+                manifests.append(str(mf))
+    for mf in sorted(set(manifests))[:400]:
+        try:
+            text = Path(mf).read_text(errors="ignore")
+        except OSError:
+            continue
+        if mf.endswith("requirements.txt") or "/requirements" in mf:
+            bare = [l.strip() for l in text.splitlines()
+                    if l.strip() and not l.strip().startswith(("#", "-"))]
+            if bare and not all("==" in l or "://" in l for l in bare):
+                unpinned.append(mf)
+        elif mf.endswith("package.json"):
+            try:
+                deps = json.loads(text).get("dependencies", {})
+                if any(v.strip().startswith(("^", "~", "*", ">=", "x")) or v.strip() in ("*", "latest")
+                       for v in deps.values() if isinstance(v, str)):
+                    unpinned.append(mf)
+            except (json.JSONDecodeError, AttributeError):
+                pass
+    out.append(f("INFO", "SUPPLY-03", f"SBOM-manifesti: {len(set(manifests))}, nepinirano: {len(set(unpinned))}",
+                 ", ".join(sorted(set(unpinned))[:5]) or "sve pinirano ili nema manifesta",
+                 "LLM04/CycloneDX", "Unpinirano pinati (== / lockfile) kao podlogu SBOM-u.", "P2",
+                 ["Tools"], "L4"))
+    tpl_dirs = [HOME / "nuclei-templates", Path.home() / ".local" / "nuclei-templates"]
+    newest = 0
+    import time as _t
+    for td in tpl_dirs:
+        if td.is_dir():
+            for y in td.rglob("*.yaml"):
+                try:
+                    newest = max(newest, y.stat().st_mtime)
+                except OSError:
+                    pass
+                if newest > _t.time() - 1:
+                    break
+    if not newest:
+        out.append(f("INFO", "SCAN-04", "Nuclei templejti nisu nađeni", "nuclei-templates/",
+                     "sec-test", "Pokrenuti `nuclei -update-templates` prije prvog sec-testa.", "P2", [], ""))
+    elif _t.time() - newest > 30 * 86400:
+        out.append(f("LOW", "SCAN-04", "Nuclei templejti stariji od 30 dana",
+                     f"najnoviji: {_t.strftime('%Y-%m-%d', _t.localtime(newest))}",
+                     "sec-test", "Osvježiti templejte prije sec-testa.", "P2", [], ""))
     return out
 
 
 def cmd_audit(args):
+    import datetime as _dt
     facts = collect()
     findings = run_rules(facts)
     if args.json:
         print(json.dumps({"facts": facts, "findings": findings, "score": score(findings)}, indent=1))
         return
     sc = write_reports(findings, facts, Path(args.out))
+    trend = ""
+    try:
+        lastp = Path(args.out) / ".hanchupa-last.json"
+        if lastp.exists():
+            prev = json.loads(lastp.read_text()).get("score")
+            if isinstance(prev, int) and prev != sc:
+                trend = f"  trend: {prev} → {sc} ({sc - prev:+d})"
+        lastp.write_text(json.dumps({"score": sc, "date": _dt.date.today().isoformat(),
+                                     "findings": len(findings)}))
+    except OSError:
+        pass
     crit = sum(1 for x in findings if x["severity"] == "CRITICAL")
     high = sum(1 for x in findings if x["severity"] == "HIGH")
-    print(f"HANCHUPA SCORE: {sc}/100  (CRITICAL={crit} HIGH={high} ukupno={len(findings)})")
+    print(f"HANCHUPA SCORE: {sc}/100  (CRITICAL={crit} HIGH={high} ukupno={len(findings)}){trend}")
     print(f"izvještaj: {args.out}/audit-report.md  fix-plan: {args.out}/fix-plan.md")
+    if args.fail_under is not None and sc < args.fail_under:
+        print(f"FAIL-UNDER: {sc} < {args.fail_under} — CI gate pao.")
+        sys.exit(1)
 
 
 def cmd_inventory(args):
@@ -396,7 +465,7 @@ def cmd_sectest(args):
 def main():
     ap = argparse.ArgumentParser(prog="hanchupa", description="Hanchupa — audit (default) i sec-test (gated).")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    a = sub.add_parser("audit"); a.add_argument("--out", default="audit"); a.add_argument("--json", action="store_true"); a.set_defaults(fn=cmd_audit)
+    a = sub.add_parser("audit"); a.add_argument("--out", default="audit"); a.add_argument("--json", action="store_true"); a.add_argument("--fail-under", type=int, default=None); a.set_defaults(fn=cmd_audit)
     b = sub.add_parser("inventory"); b.set_defaults(fn=cmd_inventory)
     c = sub.add_parser("sec-test"); c.add_argument("--target", required=True)
     c.add_argument("--allow", required=True); c.add_argument("--deny", required=True)
