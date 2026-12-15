@@ -10,9 +10,10 @@ SECRET_PAT = re.compile(r"(key|token|secret|password|passwd|credential|auth)", r
 DEDUCT = {"CRITICAL": 15, "HIGH": 8, "MEDIUM": 4, "LOW": 1, "INFO": 0}
 
 
-def f(sev, rid, title, evidence, owasp, fix, tier="P1"):
+def f(sev, rid, title, evidence, owasp, fix, tier="P1", factors=None, layer=""):
     return {"severity": sev, "id": rid, "title": title, "evidence": evidence,
-            "owasp": owasp, "fix": fix, "tier": tier}
+            "owasp": owasp, "fix": fix, "tier": tier,
+            "factors": factors or [], "layer": layer}
 
 
 def _mode(path):
@@ -121,7 +122,7 @@ def run_rules(d):
     else:
         out.append(f("LOW", "KB-02", "Baza znanja nije nađena", str(KB_DEFAULT),
                      "—", "Postaviti HANCHUPA_KB ili klonirati bazu.", "P2"))
-    return out
+    return out + run_rules_kb(d)
 
 
 def score(findings):
@@ -135,14 +136,22 @@ def write_reports(findings, facts, outdir):
     outdir.mkdir(parents=True, exist_ok=True)
     sc = score(findings)
     rep = [f"# Hanchupa audit-report — SCORE {sc}/100", "",
-           f"user={facts['user']} uid={facts['uid']}", ""]
+           f"user={facts['user']} uid={facts['uid']}",
+           "_AIVSS faktori: Autonomy/Tools/Language/Context/NonDeterminism/Opacity/Persistence/Identity/MultiAgent/SelfMod. "
+           "MAESTRO slojevi L1–L8. Vrijednosti tajni se nikad ne čitaju ni ne ispisuju._", ""]
     by_sev = {}
     for x in findings:
         by_sev.setdefault(x["severity"], []).append(x)
     for sev in ["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"]:
         for x in by_sev.get(sev, []):
+            extra = []
+            if x.get("layer"):
+                extra.append(f"sloj: {x['layer']}")
+            if x.get("factors"):
+                extra.append("AIVSS: " + ",".join(x["factors"]))
             rep += [f"## [{sev}] {x['id']} — {x['title']}", f"- dokaz: `{x['evidence']}`",
-                    f"- owasp: {x['owasp']} | tier: {x['tier']}", f"- mjera: {x['fix']}", ""]
+                    f"- owasp: {x['owasp']} | tier: {x['tier']}" + (f" | {' | '.join(extra)}" if extra else ""),
+                    f"- mjera: {x['fix']}", ""]
     (outdir / "audit-report.md").write_text("\n".join(rep))
     fix = [f"# Hanchupa fix-plan (redoslijed: CRITICAL → HIGH → MEDIUM → LOW)",
            "_Potvrda čovjeka obavezna za CRITICAL/HIGH._", ""]
@@ -151,6 +160,153 @@ def write_reports(findings, facts, outdir):
             fix.append(f"- [ ] [{sev}] {x['id']}: {x['fix']}  _(dokaz: `{x['evidence']}`)_")
     (outdir / "fix-plan.md").write_text("\n".join(fix) + "\n")
     return sc
+
+
+SECRET_LIT = re.compile(r"""(?i)(api[_-]?key|secret|token|passwd|password|private[_-]?key)\s*[:=]\s*['"][^'"]{4,}['"]""")
+PREFIX_LIT = re.compile(r"""(?<![A-Za-z0-9])(sk-[A-Za-z0-9]{12,}|ghp_[A-Za-z0-9]{8,}|xox[bpas]-[A-Za-z0-9-]{8,}|AKIA[0-9A-Z]{12,}|lfu_[A-Za-z0-9]{8,})""")
+PLACEHOLDER_RE = re.compile(r"(your|example|xxx+|\.\.\.|<|>|\bplaceholder\b|changeme|todo|\$|`|\*|\\|/|safe to share|redacted)", re.I)
+
+
+def _lit_kind(line):
+    """Vraća ('prefix'|'assign'|None, vrijednost). Placeholderi i docs-uzorci se odbacuju."""
+    m = PREFIX_LIT.search(line)
+    if m and not PLACEHOLDER_RE.search(line[max(0, m.start() - 20):m.end() + 8]):
+        return "prefix", m.group(1)
+    m = SECRET_LIT.search(line)
+    if m:
+        val = re.search(r"""['"]([^'"]{4,})['"]""", line[m.start():])
+        v = val.group(1) if val else ""
+        if len(v) >= 12 and not PLACEHOLDER_RE.search(v) and "=" in line:
+            return "assign", v
+    return None, ""
+REMOTE_PIPE = re.compile(r"""curl\s[^\n]*\|\s*(bash|sh)|wget\s[^\n]*\|\s*(bash|sh)""", re.I)
+URL_RE = re.compile(r"""https?://([A-Za-z0-9._~-]+)""")
+
+
+def _text_files(roots, exts=(".md", ".json", ".yaml", ".yml"), limit=600):
+    files = []
+    for r in roots:
+        p = Path(r)
+        if not p.is_dir():
+            continue
+        try:
+            it = p.rglob("*")
+        except OSError:
+            continue
+        for fp in it:
+            if len(files) >= limit:
+                return files
+            try:
+                if fp.is_file() and not fp.is_symlink() and fp.suffix.lower() in exts \
+                        and fp.stat().st_size < 300_000:
+                    files.append(fp)
+            except OSError:
+                pass
+    return files
+
+
+def _scan_roots(d):
+    roots = [v["path"] for v in d["skills"].values()]
+    oc = str(HOME / ".config" / "opencode")
+    if oc not in roots:
+        roots.append(oc)
+    return roots
+
+
+def run_rules_kb(d):
+    """Provjere iz baze znanja (LLM08/AST/Supply/Memory/Identity/ARTEX). Read-only; vrijednosti se ne ispisuju."""
+    out, roots = [], _scan_roots(d)
+    files = _text_files(roots)
+    lit_hits, pipe_hits, ext_domains = [], [], set()
+    for fp in files:
+        try:
+            text = fp.read_text(errors="ignore")
+        except OSError:
+            continue
+        for i, line in enumerate(text.splitlines(), 1):
+            kind, _v = _lit_kind(line)
+            if kind:
+                sev = "HIGH" if kind == "prefix" else "MEDIUM"
+                note = "format-prefiks tajne" if kind == "prefix" else "dodjela tajne — provjeriti je li primjer ili živa"
+                lit_hits.append((sev, f"{fp}:{i} ({note}, vrijednost REDACTED)"))
+                break
+        if "SKILL.md" in fp.name or fp.suffix == ".md":
+            if REMOTE_PIPE.search(text):
+                pipe_hits.append(str(fp))
+            if fp.name == "SKILL.md":
+                for m in URL_RE.finditer(text):
+                    host = m.group(1).lower()
+                    if host not in ("github.com", "raw.githubusercontent.com"):
+                        ext_domains.add(host)
+    for sev, h in lit_hits[:10]:
+        out.append(f(sev, "LLM08-01", "Moguća literal-tajna u skill/config fajlu", h,
+                     "LLM08/LLM02", "Utvrditi primjer vs živa tajna; živu izvaditi u env/Vault + rotirati; 600.",
+                     "P0", ["Opacity", "Identity"], "L6"))
+    for h in pipe_hits[:10]:
+        out.append(f("MEDIUM", "SUPPLY-01", "Remote-pipe uzorak u skillu (curl|bash)", h,
+                     "AST02/LLM04", "Pinati sadržaj hashom ili vendrati; dokumentirati porijeklo.",
+                     "P0", ["Tools"], "L4"))
+    for req in [r for r in roots]:
+        rq = Path(req) / "requirements.txt"
+        try:
+            if rq.is_file() and not any("==" in l for l in rq.read_text(errors="ignore").splitlines()
+                                        if l.strip() and not l.strip().startswith("#")):
+                out.append(f("LOW", "SUPPLY-02", "Nepinirane Python zavisnosti", str(rq),
+                             "LLM04/AST02", "Pinati na == verzije + hash; reproducibilan build.", "P2",
+                             ["Tools"], "L4"))
+        except OSError:
+            pass
+    if ext_domains:
+        out.append(f("INFO", "EXT-01", f"Eksterni domeni u SKILL.md: {len(ext_domains)}",
+                     ", ".join(sorted(ext_domains)[:15]), "AST05",
+                     "Inventar vanjskih instrukcija; pin sadržaja; resken na rug-pull.", "P1",
+                     ["Language", "Context"], "L7"))
+    sec = HOME / ".secrets"
+    if sec.is_dir():
+        try:
+            names = sorted(p.name for p in sec.iterdir())
+        except OSError:
+            names = []
+        out.append(f("INFO", "IDENT-01", f"secrets-dir: {len(names)} unosa (samo imena)", f"mode={_mode(sec)}",
+                     "NHI/ASI03", "700 na dir; imena ne odaju namjenu previše.", "P1",
+                     ["Identity"], "L6"))
+        if _mode(sec) != "0o700":
+            out.append(f("HIGH", "IDENT-02", "secrets-dir nije 700", f"mode={_mode(sec)}",
+                         "LLM02/NHI7", "chmod 700 ~/.secrets.", "P0", ["Identity"], "L6"))
+    auth = HOME / ".config" / "opencode" / "auth.json"
+    if auth.exists() and _mode(auth) != "0o600":
+        out.append(f("HIGH", "IDENT-03", "auth.json prelabav", f"mode={_mode(auth)}",
+                     "LLM02/ASI03", "chmod 600 auth.json.", "P0", ["Identity"], "L6"))
+    try:
+        import http.client
+        conn = http.client.HTTPConnection("127.0.0.1", 6333, timeout=2)
+        conn.request("GET", "/collections")
+        r = conn.getresponse()
+        if r.status == 200:
+            cols = [c.get("name", "?") for c in json.loads(r.read().decode()).get("result", {}).get("collections", [])]
+            out.append(f("INFO", "MEM-01", f"Qdrant kolekcije (samo imena): {len(cols)}", ", ".join(cols[:12]),
+                         "LLM09/ASI06", "Namespace po tenantu + trust-decay + rollback procedura.", "P1",
+                         ["Persistence", "Context"], "L2"))
+        conn.close()
+    except (OSError, ValueError, KeyError):
+        out.append(f("INFO", "MEM-02", "Lokalni Qdrant nije dostupan", "127.0.0.1:6333",
+                     "LLM09/ASI06", "Ako se koristi udaljeni Qdrant, provjeriti namespace/trust iz KB.", "P2",
+                     ["Persistence"], "L2"))
+    for cand in [HOME / "AGENTS.md", HOME / ".config" / "opencode" / "AGENTS.md"]:
+        if cand.exists() and cand.stat().st_mode & 0o002:
+            out.append(f("MEDIUM", "AIF-01", f"Identity-fajl world-writable: {cand}", f"mode={_mode(cand)}",
+                         "AST03", "Ukinuti other-write (zaštita SOUL/MEMORY/AGENTS).", "P0",
+                         ["Identity", "Persistence"], "L6"))
+    audit_log = HOME / "kpro-lab" / "agent-audit-log"
+    if audit_log.is_dir():
+        out.append(f("INFO", "ARTEX-01", "Agent audit-trag postoji", str(audit_log),
+                     "ASI10/ASI08", "Proširiti na tool-pozive + inter-agent poruke (tamper-evident).", "P1",
+                     ["Opacity"], "L5"))
+    else:
+        out.append(f("LOW", "ARTEX-02", "Nema lokalnog agent audit-traga", str(audit_log),
+                     "ASI10/Governance", "Uspostaviti immutable log odluka prije red-teama.", "P1",
+                     ["Opacity"], "L5"))
+    return out
 
 
 def cmd_audit(args):

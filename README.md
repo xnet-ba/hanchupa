@@ -30,17 +30,18 @@ flowchart LR
 
 Audit nikad ne čita niti ispisuje vrijednosti tajni — samo imena. Izlazi idu u `audit/` (gitignored).
 
-## Šta provjerava (15 pravila)
+## Šta provjerava (28 pravila)
 
-| ID | Predmet | Težina do |
+| Grupa | Pravila | Max težina |
 |---|---|---|
-| HOST-01, SSH-01/02 | root, `~/.ssh` dozvole, privatni ključevi | CRITICAL |
-| CFG-01/02 | `opencode.json` prisustvo i dozvole | HIGH |
-| MCP-01/02 | parsabilnost configa, inventar MCP servera | MEDIUM |
-| SKILL-01/02 | inventar skillova, world-writable fajlovi | HIGH |
-| SECRET-01/02 | env-imena, `.env` fajlovi | MEDIUM |
-| SCAN-01/02/03 | nuclei / nmap prisustvo | LOW |
-| KB-01/02 | baza znanja dostupna | LOW |
+| Harness/identitet | HOST-01, SSH-01/02, IDENT-01/02/03 (secrets-dir imena, auth.json) | CRITICAL |
+| Config/MCP | CFG-01/02, MCP-01/02 (7 servera, parsabilnost, dozvole) | HIGH |
+| Skillovi | SKILL-01/02, LLM08-01 (literal-tajne, placeholder-filter), SUPPLY-01/02 (curl-pipe, unpinirane zavisnosti), EXT-01 (eksterni domeni), AIF-01 (identity-fajlovi) | HIGH |
+| Tajne | SECRET-01/02 (env-imena, .env) | MEDIUM |
+| Memorija | MEM-01/02 (Qdrant kolekcije — samo imena) | INFO |
+| Skeneri/KB/trag | SCAN-01/02/03, KB-01/02, ARTEX-01/02 (audit-trag) | LOW |
+
+Svaki nalaz nosi OWASP mapiranje (LLM/ASI/AST), P-tier, **MAESTRO sloj (L1–L8)** i **AIVSS faktore** (10 amplifikacijskih faktora v0.8) — spremno za skoriranje po v1.0 lookup-tabelama nakon 20.12.2026.
 
 Bodovanje kompatibilno s `agentmujo-security-auditor`: CRITICAL −15, HIGH −8, MEDIUM −4, LOW −1, INFO 0; pod 0.
 
@@ -76,8 +77,8 @@ Hanchupa ne vendora tuđi kod. Ako su sibling-repozitoriji klonirani pored (`../
 
 - [x] v1.0.0 — audit engine, inventory, nuclei-omotač, deny-lista
 - [x] v1.1.0 — sibling-detekcija, allow/deny primjeri, KB-matrica
-- [ ] v1.2.0 — AIVSS-skoriranje nalaza (v1.0 lookup-tabele nakon 20.12.2026), SBOM inventar
-- [ ] v1.3.0 — MAESTRO-mapiranje nalaza po slojevima u izvještaju
+- [x] v1.2.0 — KB-audit: 28 pravila, LLM08 literal-tajne (placeholder-filter), supply-chain, eksterni domeni, Qdrant, identiteti, AIVSS faktori + MAESTRO sloj na nalazu
+- [ ] v1.3.0 — AIVSS v1.0 lookup-skoriranje (nakon 20.12.2026), SBOM inventar
 
 ## Doprinos i sigurnost
 
